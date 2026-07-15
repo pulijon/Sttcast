@@ -95,6 +95,26 @@ fi
 echo "🐍 Python: $PYTHON_BIN"
 echo ""
 
+generate_vtt_from_srt() {
+    local process_name="$1"
+    local srt_file="$2"
+    local output_dir="$3"
+
+    if [ ! -f "$srt_file" ]; then
+        return 0
+    fi
+
+    local vtt_file="${output_dir}/$(basename "${srt_file%.srt}.vtt")"
+    echo "[$process_name]   - Generando VTT: $(basename "$vtt_file")"
+
+    if "$PYTHON_BIN" ./get_vtt_from_srt.py "$srt_file" -o "$vtt_file" --force; then
+        return 0
+    fi
+
+    echo "[$process_name]   ⚠️  No se pudo generar VTT desde: $(basename "$srt_file")"
+    return 1
+}
+
 # Función para procesar Whisper (español o inglés)
 process_whisper() {
     local whlang="$1"
@@ -210,6 +230,7 @@ process_whisper() {
             fi
             if [ -f "$srt_file" ]; then
                 cp "$srt_file" "${srcdir}/"
+                generate_vtt_from_srt "$process_name" "$srt_file" "$srcdir"
             fi
             
             # Generar versión con audio tags
@@ -350,6 +371,7 @@ process_vosk() {
             fi
             if [ -f "$srt_file" ]; then
                 cp "$srt_file" "${srcdir}/"
+                generate_vtt_from_srt "$process_name" "$srt_file" "$srcdir"
             fi
             
             # Generar versión con audio tags

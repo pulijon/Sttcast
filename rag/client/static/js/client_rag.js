@@ -1502,6 +1502,9 @@ if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
         data.references.forEach(ref => {
             const linkText = ref.file;
             let linkUrl = (ref.hyperlink && ref.hyperlink[lang]) ? ref.hyperlink[lang] : '';
+            // Algunas respuestas antiguas incluyeron ", [fecha]" en el nombre
+            // del episodio. Sanearlas aquí permite corregir también la caché.
+            linkUrl = linkUrl.replace(/(?:,\s*|,%20|%2C(?:%20|\s)*)(?:\[\s*\d{4}-\d{2}-\d{2}\s*\]|%5B\d{4}-\d{2}-\d{2}%5D)(?=_whisper_audio_)/i, '');
             let linkHtml = linkUrl
                 ? `<a class="text-blue-600 underline" href="${linkUrl}" target="_blank">${linkText}</a>`
                 : `<span class="text-gray-400">${linkText}</span>`;
@@ -1523,7 +1526,8 @@ if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
         if (data.topic_references && data.topic_references.length > 0) {
             data.topic_references.forEach(ref => {
                 const linkText = escapeHtmlFaq(ref.file || '');
-                const linkUrl = (ref.hyperlink && ref.hyperlink[lang]) ? ref.hyperlink[lang] : '';
+                let linkUrl = (ref.hyperlink && ref.hyperlink[lang]) ? ref.hyperlink[lang] : '';
+                linkUrl = linkUrl.replace(/(?:,\s*|,%20|%2C(?:%20|\s)*)(?:\[\s*\d{4}-\d{2}-\d{2}\s*\]|%5B\d{4}-\d{2}-\d{2}%5D)(?=_whisper_audio_)/i, '');
                 const linkHtml = linkUrl
                     ? `<a class="text-blue-600 underline" href="${linkUrl}" target="_blank">${linkText}</a>`
                     : `<span class="text-gray-400">${linkText}</span>`;

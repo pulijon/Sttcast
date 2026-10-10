@@ -337,7 +337,16 @@ def get_mark(file, seconds):
     """Función para obtener la marca temporal en el archivo."""
     return f"mark_{int(seconds)}"
 
+def normalize_episode_file(file: str) -> str:
+    """Elimina una fecha que el LLM haya añadido al identificador del episodio."""
+    return re.sub(
+        r"\s*,?\s*\[\s*\d{4}-\d{2}-\d{2}\s*\]\s*$",
+        "",
+        str(file).strip(),
+    )
+
 def build_file_url(file, seconds):
+    file = normalize_episode_file(file)
     mark = get_mark(file, seconds)
     return f"{FILES_BASE_URL}/{file}#{mark}"
 
@@ -358,6 +367,7 @@ def build_time_anchor(seconds) -> str:
 
 def build_transcript_hyperlinks(file: str, seconds) -> dict:
     """Construye enlaces ES/EN al punto temporal más cercano de una transcripción."""
+    file = normalize_episode_file(file)
     html_file = {
         lang: get_transcript_url(os.path.join("/transcripts", f"{file}_whisper_audio_{lang}.html"))
         for lang in ['es', 'en']

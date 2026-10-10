@@ -97,8 +97,11 @@ def linkify (soup):
         if li.find("a"):
             return
         a = soup.new_tag("a", href=f"#{aid}")
-        a.string = li.get_text(strip=True)
-        li.string.replace_with(a)
+        # .string es None cuando hay texto mezclado con etiquetas (p. ej. <i>).
+        # Mover todos los nodos conserva tanto el texto como su formato.
+        for child in list(li.contents):
+            a.append(child.extract())
+        li.append(a)
         
 
     # 1) Recorrer cada <span class="time">

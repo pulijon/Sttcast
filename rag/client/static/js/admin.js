@@ -49,6 +49,7 @@ function initTabs() {
             
             // Al cambiar a tab LLM, verificar prerequisitos
             if (tabId === 'llm') checkLlmPrerequisites();
+            if (tabId === 'access') loadAccessStats();
         });
     });
 }
@@ -84,6 +85,10 @@ function initEventListeners() {
         document.getElementById('llmResult').classList.add('hidden');
         llmProposal = null;
     });
+    
+    // Accesos
+    document.getElementById('accessDays').addEventListener('change', loadAccessStats);
+    document.getElementById('accessBots').addEventListener('change', loadAccessStats);
     
     // Modal de asignación
     document.getElementById('cancelAssignBtn').addEventListener('click', closeAssignModal);
@@ -941,6 +946,120 @@ async function applyLlmProposal() {
     } catch (e) {
         showToast(`Error: ${e.message}`, 'error');
     }
+}
+
+// =============================================
+//  Accesos
+// =============================================
+let accessRequest = 0;
+
+async function loadAccessStats() {
+    const request = ++accessRequest;
+    const status = document.getElementById('accessStatus');
+    const content = document.getElementById('accessContent');
+    const params = new URLSearchParams({
+        days: document.getElementById('accessDays').value,
+        include_bots: document.getElementById('accessBots').checked
+    });
+    status.textContent = 'Cargando accesos...';
+    try {
+        const resp = await fetch(`${BASE_PATH}/api/admin/access_stats?${params}`);
+        if (resp.status === 401) { window.location.href = `${BASE_PATH}/admin/login`; return; }
+        if (!resp.ok) throw new Error((await resp.json()).detail || `Error ${resp.status}`);
+        const data = await resp.json();
+        if (request !== accessRequest) return;  // ya se ha pedido otro periodo
+        renderAccessStats(data);
+        status.textContent = '';
+        content.classList.remove('hidden');
+    } catch (e) {
+        if (request !== accessRequest) return;
+        content.classList.add('hidden');
+        status.textContent = `No se pudieron cargar los accesos: ${e.message}`;
+    }
+}
+
+const formatCount = n => Number(n).toLocaleString('es-ES', { useGrouping: 'always' });
+
+function accessPlace(row) {
+    return [row.city, row.country].filter(Boolean).join(', ') || '—';
+}
+
+// columns: [título, función que devuelve el texto, true si es numérica]
+function renderAccessTable(id, columns, rows) {
+    const table = document.getElementById(id);
+    if (!rows.length) {
+        table.innerHTML = '<tbody><tr><td class="py-3 text-gray-500">Sin accesos en este periodo</td></tr></tbody>';
+        return;
+    }
+    const align = numeric => numeric ? 'text-right tabular-nums whitespace-nowrap' : 'text-left break-words';
+    table.innerHTML = `
+        <thead><tr class="bg-gray-50">${columns.map(([title, , numeric]) =>
+            `<th class="px-3 py-2 ${align(numeric)}">${escapeHtml(title)}</th>`).join('')}</tr></thead>
+        <tbody class="divide-y divide-gray-200">${rows.map(row => `<tr>${columns.map(([, value, numeric]) =>
+            `<td class="px-3 py-2 ${align(numeric)}">${escapeHtml(String(value(row) ?? '—'))}</td>`).join('')}</tr>`).join('')}
+        </tbody>`;
+}
+
+function renderAccessStats(data) {
+    const { totals } = data;
+    document.getElementById('accessTotals').innerHTML = [
+        ['Accesos', totals.accesses],
+        ['Visitantes', totals.visitors],
+        ['Vuelven otro día', totals.returning],
+        ['Accesos de bots', totals.bot_accesses]
+    ].map(([label, value]) => `
+        <div class="bg-white rounded-xl shadow p-4">
+            <div class="text-sm text-gray-600">${label}</div>
+            <div class="text-2xl font-semibold text-gray-800">${formatCount(value)}</div>
+        </div>`).join('');
+
+    // Partes de la aplicación
+    const maxSection = Math.max(1, ...data.sections.map(s => s.accesses));
+    document.getElementById('accessSections').innerHTML = `
+        <thead><tr class="bg-gray-50">
+            <th class="px-3 py-2 text-left">Parte</th><th class="px-3 py-2 w-2/5" aria-hidden="true"></th>
+            <th class="px-3 py-2 text-right">Accesos</th><th class="px-3 py-2 text-right">Visitantes</th>
+        </tr></thead>
+        <tbody class="divide-y divide-gray-200">${data.sections.map(s => `<tr>
+            <td class="px-3 py-2">${escapeHtml(s.label)}</td>
+            <td class="px-3 py-2" aria-hidden="true"><div class="access-bar" style="width:${100 * s.accesses / maxSection}%"></div></td>
+            <td class="px-3 py-2 text-right tabular-nums">${formatCount(s.accesses)}</td>
+            <td class="px-3 py-2 text-right tabular-nums">${formatCount(s.visitors)}</td>
+        </tr>`).join('')}</tbody>`;
+
+    // Evolución diaria
+    const day = iso => iso.split('-').reverse().join('/');
+    const maxDay = Math.max(1, ...data.daily.map(d => d.accesses));
+    document.getElementById('accessDailyMax').textContent = formatCount(maxDay);
+    const chart = document.getElementById('accessDailyChart');
+    chart.innerHTML = data.daily.map((d, i) =>
+        `<div class="access-day" data-i="${i}"><div style="height:${100 * d.accesses / maxDay}%"></div></div>`).join('');
+    const readout = document.getElementById('accessDailyReadout');
+    const hint = 'Pasa el ratón o toca una barra para ver el día';
+    readout.textContent = hint;
+    chart.onpointerover = chart.onpointerdown = e => {
+        const d = data.daily[e.target.closest('.access-day')?.dataset.i];
+        if (d) readout.textContent = `${day(d.day)}: ${formatCount(d.accesses)} accesos, ${formatCount(d.visitors)} visitantes`;
+    };
+    chart.onpointerleave = e => { if (e.pointerType === 'mouse') readout.textContent = hint; };
+    document.getElementById('accessDailyFrom').textContent = day(data.daily[0].day);
+    document.getElementById('accessDailyTo').textContent = day(data.daily[data.daily.length - 1].day);
+    const accesses = ['Accesos', r => formatCount(r.accesses), true];
+    const visitors = ['Visitantes', r => formatCount(r.visitors), true];
+    renderAccessTable('accessDailyTable', [['Día', r => day(r.day)], accesses, visitors], [...data.daily].reverse());
+
+    renderAccessTable('accessCountries', [['País', r => r.country], accesses, visitors], data.countries);
+    renderAccessTable('accessContents',
+        [['Contenido', r => r.query_text || r.detail], ['Parte', r => r.label], accesses, visitors], data.contents);
+    renderAccessTable('accessIps',
+        [['IP', r => r.ip], ['Lugar', accessPlace], accesses, ['Días', r => r.days, true],
+         ['Último acceso', r => r.last_access, true]], data.ips);
+    renderAccessTable('accessRecent',
+        [['Fecha', r => r.time], ['Parte', r => r.label + (r.is_bot ? ' (bot)' : '')],
+         ['Detalle', r => r.detail], ['IP', r => r.ip], ['Lugar', accessPlace]], data.recent);
+    document.getElementById('accessNote').textContent =
+        `Días en hora de ${data.timezone}. Un visitante es una combinación de IP y navegador. ` +
+        `El detalle se conserva ${data.retention_days} días. No se cuentan tus visitas con la sesión de administrador abierta.`;
 }
 
 // =============================================

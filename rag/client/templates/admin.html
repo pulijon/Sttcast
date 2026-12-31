@@ -36,6 +36,11 @@
         .vote-history-table { border-collapse: collapse; }
         .vote-history-table th, .vote-history-table td { border-bottom: 1px solid #e5e7eb; }
         .vote-history-btn { cursor: pointer; }
+        .access-bar { height: 10px; background: #2563eb; border-radius: 0 4px 4px 0; }
+        #accessDailyChart { display: flex; height: 160px; border-bottom: 1px solid #d1d5db; }
+        .access-day { flex: 1 1 0; min-width: 0; display: flex; align-items: flex-end; justify-content: center; }
+        .access-day > div { width: calc(100% - 2px); max-width: 24px; background: #2563eb; border-radius: 4px 4px 0 0; }
+        .access-day:hover { background: #eff6ff; }
     </style>
 </head>
 <body class="bg-gray-100 min-h-screen">
@@ -61,7 +66,7 @@
     <!-- Tabs de navegación -->
     <nav class="bg-white border-b">
         <div class="max-w-7xl mx-auto px-4">
-            <div class="flex gap-8">
+            <div class="flex gap-8 overflow-x-auto whitespace-nowrap">
                 <button class="tab-btn tab-active py-4 px-2 text-sm" data-tab="queries">
                     📋 Gestión de consultas
                 </button>
@@ -70,6 +75,9 @@
                 </button>
                 <button class="tab-btn tab-inactive py-4 px-2 text-sm" data-tab="llm">
                     🤖 Categorización LLM
+                </button>
+                <button class="tab-btn tab-inactive py-4 px-2 text-sm" data-tab="access">
+                    📊 Accesos
                 </button>
             </div>
         </div>
@@ -261,6 +269,64 @@
                         </button>
                     </div>
                 </div>
+            </div>
+        </section>
+
+        <!-- ==================== TAB: ACCESOS ==================== -->
+        <section id="tab-access" class="tab-content hidden space-y-6">
+            <div class="flex flex-wrap items-center gap-4">
+                <h2 class="text-lg font-semibold">Accesos a la aplicación</h2>
+                <label class="text-sm text-gray-600">Periodo
+                    <select id="accessDays" class="border rounded-lg px-3 py-1.5 text-sm ml-1">
+                        <option value="7">7 días</option>
+                        <option value="30" selected>30 días</option>
+                        <option value="90">90 días</option>
+                        <option value="365">1 año</option>
+                    </select>
+                </label>
+                <label class="text-sm text-gray-600">
+                    <input type="checkbox" id="accessBots" class="mr-1">Incluir bots
+                </label>
+                <span id="accessStatus" class="text-sm text-gray-600" role="status"></span>
+            </div>
+            <div id="accessContent" class="space-y-6 hidden">
+                <div id="accessTotals" class="grid grid-cols-2 lg:grid-cols-4 gap-4"></div>
+                <div class="bg-white rounded-xl shadow p-6">
+                    <h3 class="font-semibold mb-3">Partes de la aplicación</h3>
+                    <div class="overflow-x-auto"><table id="accessSections" class="min-w-full text-sm"></table></div>
+                </div>
+                <div class="bg-white rounded-xl shadow p-6">
+                    <h3 class="font-semibold">Accesos por día</h3>
+                    <p id="accessDailyReadout" class="text-sm text-gray-600 mb-3"></p>
+                    <div class="text-xs text-gray-500">Máximo: <span id="accessDailyMax"></span></div>
+                    <div id="accessDailyChart" role="img" aria-label="Accesos por día; los valores están en la tabla siguiente"></div>
+                    <div class="flex justify-between text-xs text-gray-500 mt-1">
+                        <span id="accessDailyFrom"></span><span id="accessDailyTo"></span>
+                    </div>
+                    <details class="mt-3 text-sm">
+                        <summary class="cursor-pointer text-blue-600">Ver como tabla</summary>
+                        <table id="accessDailyTable" class="min-w-full text-sm mt-2"></table>
+                    </details>
+                </div>
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div class="bg-white rounded-xl shadow p-6 overflow-x-auto">
+                        <h3 class="font-semibold mb-3">Contenidos más vistos</h3>
+                        <table id="accessContents" class="min-w-full text-sm"></table>
+                    </div>
+                    <div class="bg-white rounded-xl shadow p-6 overflow-x-auto">
+                        <h3 class="font-semibold mb-3">Países</h3>
+                        <table id="accessCountries" class="min-w-full text-sm"></table>
+                    </div>
+                </div>
+                <div class="bg-white rounded-xl shadow p-6 overflow-x-auto">
+                    <h3 class="font-semibold mb-3">IP más activas</h3>
+                    <table id="accessIps" class="min-w-full text-sm"></table>
+                </div>
+                <div class="bg-white rounded-xl shadow p-6 overflow-x-auto">
+                    <h3 class="font-semibold mb-3">Últimos accesos</h3>
+                    <table id="accessRecent" class="min-w-full text-sm"></table>
+                </div>
+                <p id="accessNote" class="text-xs text-gray-500"></p>
             </div>
         </section>
     </main>

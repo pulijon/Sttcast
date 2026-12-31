@@ -27,7 +27,8 @@ from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 from api.apihmac import create_auth_headers, serialize_body
 from findtime import find_nearest_time_id
-from queriesdb import db  # Importar el gestor de BD (después de cargar env vars)
+from queriesdb import db, geoip_lookup  # Importar el gestor de BD (después de cargar env vars)
+import access_stats
 from cache_buster import get_static_url
 
 
@@ -101,9 +102,11 @@ async def lifespan(app_instance: FastAPI):
             await app_instance.db.create_episode_topics_table()
         except Exception as e:
             logging.warning(f"No se pudo verificar rag_episode_topics; se continuará sin referencias por tema: {e}")
+    await access_recorder.start(app_instance.podcast_name)
     yield
     # Shutdown
     logging.info("Deteniendo client_rag...")
+    await access_recorder.stop()
     if app_instance.db and app_instance.db.is_available:
         await app_instance.db.close()
 
@@ -123,6 +126,11 @@ async def no_store_html_middleware(request: Request, call_next):
 
 from middleware_audio_fallback import AudioFallbackMiddleware
 app.add_middleware(AudioFallbackMiddleware)
+
+# Registro de accesos. Se añade antes que las sesiones para quedar por dentro de ellas.
+access_recorder = access_stats.AccessRecorder(db, geoip_lookup)
+app.add_middleware(access_stats.AccessLogMiddleware,
+                   recorder=access_recorder, get_ip=lambda request: get_client_ip_from_request(request))
 
 # Middleware de sesiones para el panel de administración
 app.add_middleware(
@@ -2658,6 +2666,19 @@ async def admin_panel(request: Request):
 #  API Endpoints de administración
 # =============================================
 
+@app.get("/api/admin/access_stats")
+async def admin_access_stats(request: Request, days: int = 30, include_bots: bool = False):
+    """Accesos a cada parte de la aplicación en los últimos días"""
+    require_admin(request)
+    if not 1 <= days <= 366:
+        raise HTTPException(status_code=400, detail="days debe estar entre 1 y 366")
+    if not app.db or not app.db.is_available or access_recorder.queue is None:
+        raise HTTPException(status_code=503, detail="Registro de accesos no disponible")
+    async with app.db.get_connection() as conn:
+        if conn is None:
+            raise HTTPException(status_code=503, detail="Base de datos no disponible")
+        return await access_stats.get_stats(conn, app.podcast_name, days, include_bots)
+
 @app.get("/api/admin/queries")
 async def admin_get_queries(request: Request, limit: int = 500, offset: int = 0):
     """Obtiene todas las consultas con info de featured y categorías"""
@@ -2992,6 +3013,18 @@ async def admin_apply_categories(request: Request):
 # =============================================
 #  FAQ público (sin autenticación)
 # =============================================
+
+@app.post("/api/access_event/{section}", status_code=204)
+async def access_event(section: str, request: Request):
+    """Apertura de una parte que el navegador muestra sin llamar al servidor"""
+    if section not in access_stats.CLIENT_SECTIONS:
+        raise HTTPException(status_code=404, detail="Sección desconocida")
+    if not request.session.get('is_admin'):
+        access_recorder.record(access_stats.Access(section),
+                               get_client_ip_from_request(request),
+                               request.headers.get('user-agent'))
+    return Response(status_code=204)
+
 
 @app.get("/api/faq")
 async def get_faq(category_slug: str = None):

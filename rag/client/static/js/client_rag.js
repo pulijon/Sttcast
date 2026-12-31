@@ -5,6 +5,13 @@
         return basePath + endpoint;
     }
 
+    // Avisa de la apertura de una parte que no necesita llamar al servidor.
+    // Es solo estadística: si falla, no afecta al usuario.
+    function reportAccess(section) {
+        fetch(getApiPath(`/api/access_event/${section}`), { method: 'POST', keepalive: true })
+            .catch(() => {});
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
         // Variables globales
         const askForm = document.getElementById('askForm');
@@ -226,8 +233,10 @@
             }
 
             if (mode === 'topics') {
+                reportAccess('topics_open');
                 questionInput.focus();
             } else if (mode === 'speakers') {
+                reportAccess('speakers_open');
                 startDateInput.focus();
             } else if (mode === 'faq') {
                 loadFaq();

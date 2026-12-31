@@ -289,6 +289,14 @@ RAG_CLIENT_STT_LANG="es-ES"
 RAG_MP3_DIR="/path/to/mp3/files"
 ```
 
+The admin panel has an access tab (`📊 Accesos`) showing how often each part of the client is used. It needs the queries database, which stores the IP and User-Agent of each access. Optional settings:
+
+```bash
+ACCESS_STATS_ENABLED=true          # false stops recording
+ACCESS_STATS_RETENTION_DAYS=365    # older accesses are deleted
+ACCESS_STATS_TZ="Europe/Madrid"    # time zone used to split days
+```
+
 ### `.env/webif.env` - Web Interface
 ```bash
 # Server

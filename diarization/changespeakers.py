@@ -3,6 +3,7 @@
 import sys
 import os
 import glob
+import html
 import re
 import argparse
 import logging
@@ -92,19 +93,78 @@ def load_change_dict(csfile):
     return changes
 
 
+def find_reused_names(speaker_mapping):
+    """Return the new names that are also names to be replaced (swaps and chains)."""
+    return sorted(
+        {new for old, new in speaker_mapping.items() if new != old and new in speaker_mapping}
+    )
+
+
+def names_regex(names):
+    """Alternation matching any of the names, longest first."""
+    return "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+
+
+# In every format, names are looked up once in the original text. Applying the
+# mapping entry by entry would merge the speakers of a swap (A -> B, B -> A).
+
+
 def change_speaker_in_srt_file(srt_file, speaker_mapping):
+    if not speaker_mapping:
+        return 0
+
+    prefix_regex = re.compile(rf"\[({names_regex(speaker_mapping)})\]:")
     subs = pysrt.open(srt_file, encoding="utf-8")
     replacements = 0
 
     for sub in subs:
-        for old_speaker, new_speaker in speaker_mapping.items():
-            old_prefix = f"[{old_speaker}]:"
-            if sub.text.startswith(old_prefix):
-                sub.text = sub.text.replace(old_prefix, f"[{new_speaker}]:", 1)
-                replacements += 1
+        match = prefix_regex.match(sub.text)
+        if match:
+            sub.text = f"[{speaker_mapping[match.group(1)]}]:{sub.text[match.end():]}"
+            replacements += 1
 
     if replacements > 0:
         subs.save(srt_file, encoding="utf-8")
+
+    return replacements
+
+
+def change_speaker_in_vtt_file(vtt_file, speaker_mapping):
+    if not speaker_mapping:
+        return 0
+
+    with open(vtt_file, "r", encoding="utf-8") as f:
+        content = f.read()
+
+    # Names may be escaped (&amp;) or not, depending on where they appear
+    names = names_regex(
+        set(speaker_mapping) | {html.escape(name, quote=False) for name in speaker_mapping}
+    )
+
+    def new_name(name):
+        new = speaker_mapping.get(name)
+        return speaker_mapping[html.unescape(name)] if new is None else new
+
+    def rename_voice(match):
+        # "<" and ">" would break the voice tag
+        voice = re.sub(r"[<>]", "", new_name(match.group(2)))
+        return f"{match.group(1)}{html.escape(voice, quote=False)}"
+
+    def rename_label(match):
+        label = html.escape(new_name(match.group(2)), quote=False)
+        return f"{match.group(1)}{label}{match.group(3)}"
+
+    # Each pattern matches a different part of the cue, so passes do not interfere
+    content, voices = re.subn(rf"(<v\s+)({names})(?=>)", rename_voice, content)
+    content, prefixes = re.subn(
+        rf"^(\s*\[)({names})(\]:)", rename_label, content, flags=re.MULTILINE
+    )
+    content, labels = re.subn(rf"(<v\s+[^>]+>)({names})(:)", rename_label, content)
+    replacements = voices + prefixes + labels
+
+    if replacements > 0:
+        with open(vtt_file, "w", encoding="utf-8") as f:
+            f.write(content)
 
     return replacements
 
@@ -172,22 +232,25 @@ def change_speaker_in_html_file(html_file, speaker_mapping):
     with open(html_file, "r", encoding="utf-8") as f:
         soup = BeautifulSoup(f, "html.parser")
 
+    if not speaker_mapping:
+        return 0
+
     replacements = 0
-    speakers = soup.find_all(class_=re.compile(r"speaker-\d+"))
 
-    for old_speaker, new_speaker in speaker_mapping.items():
-        for speaker in speakers:
-            original_text = speaker.get_text()
-            if old_speaker in original_text:
-                speaker.string = original_text.replace(old_speaker, new_speaker)
-                replacements += 1
+    for speaker in soup.find_all(class_=re.compile(r"speaker-\d+")):
+        original_text = speaker.get_text()
+        name = original_text.strip()
+        if name in speaker_mapping:
+            speaker.string = original_text.replace(name, speaker_mapping[name], 1)
+            replacements += 1
 
-        comments = soup.find_all(
-            string=lambda text: isinstance(text, Comment)
-            and f"{old_speaker} ha hablado" in text
+    comment_regex = re.compile(rf"^(\s*)({names_regex(speaker_mapping)})(?= ha hablado)")
+    for comment in soup.find_all(string=lambda text: isinstance(text, Comment)):
+        text, count = comment_regex.subn(
+            lambda match: match.group(1) + speaker_mapping[match.group(2)], comment
         )
-        for comment in comments:
-            comment.replace_with(Comment(comment.replace(old_speaker, new_speaker)))
+        if count:
+            comment.replace_with(Comment(text))
             replacements += 1
 
     if replacements > 0:
@@ -216,6 +279,24 @@ def process_srt_files(workdir, prefix, change_dict):
     return total_files, total_replacements
 
 
+def process_vtt_files(workdir, prefix, change_dict):
+    total_files = 0
+    total_replacements = 0
+
+    for vtt_file in glob.glob(os.path.join(workdir, f"{prefix}*.vtt")):
+        epnumber = get_epnumber(vtt_file, prefix)
+        if epnumber is None or epnumber not in change_dict:
+            continue
+
+        replacements = change_speaker_in_vtt_file(vtt_file, change_dict[epnumber])
+        if replacements > 0:
+            total_files += 1
+            total_replacements += replacements
+            logging.info("Updated VTT %s (%d replacements)", vtt_file, replacements)
+
+    return total_files, total_replacements
+
+
 def process_html_files(workdir, prefix, change_dict):
     total_files = 0
     total_replacements = 0
@@ -240,7 +321,7 @@ def load_environment(repo_root):
 
 def get_pars(defaults):
     parser = argparse.ArgumentParser(
-        description="Apply speaker name changes in generated SRT and HTML files"
+        description="Apply speaker name changes in generated SRT, VTT and HTML files"
     )
     parser.add_argument(
         "--csfile",
@@ -303,13 +384,26 @@ def main():
         logging.info("No speaker changes found in mapping file %s", args.csfile)
         return
 
+    for episode, mapping in change_dict.items():
+        reused = find_reused_names(mapping)
+        if reused:
+            logging.warning(
+                "Episode %s: %s are both old and new names; running this again "
+                "on the same files will change them again",
+                episode,
+                ", ".join(reused),
+            )
+
     srt_files, srt_replacements = process_srt_files(args.workdir, args.prefix, change_dict)
+    vtt_files, vtt_replacements = process_vtt_files(args.workdir, args.prefix, change_dict)
     html_files, html_replacements = process_html_files(args.workdir, args.prefix, change_dict)
 
     logging.info(
-        "Done. Updated %d SRT files (%d replacements) and %d HTML files (%d replacements)",
+        "Done. Updated %d SRT files (%d replacements), %d VTT files (%d replacements) and %d HTML files (%d replacements)",
         srt_files,
         srt_replacements,
+        vtt_files,
+        vtt_replacements,
         html_files,
         html_replacements,
     )

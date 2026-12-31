@@ -374,6 +374,28 @@ Options:
 ./sttcast.py -w --whtraining training.mp3 --whlanguage es podcast.mp3
 ```
 
+### Renaming Speakers and Fixing Typos
+
+Both tools update the generated SRT, VTT and HTML files in `PODCAST_WORKDIR` whose names start with `PODCAST_PREFIX`. Quote episode numbers in the YAML files.
+
+`diarization/changespeakers.py` renames speakers, using the file set in `DIARIZATION_CS_FILE` (or `--csfile`):
+
+```yaml
+changes:
+  "020":
+    "Unknown 1": "Jane Doe"
+```
+
+`typos/fixtypos.py` corrects whole words or phrases in the spoken text, using the file set in `TYPOS_FILE` (or `--typosfile`). Use `--dry-run` to preview the changes:
+
+```yaml
+changes:
+  "*":              # every episode
+    "COID": "COIT"
+  "020":            # this episode only; overrides "*"
+    "wrong phrase": "right phrase"
+```
+
 ### Speaking Time Analysis
 
 Generated HTML files include final comments with the total speaking time for each participant.

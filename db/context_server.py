@@ -94,6 +94,8 @@ async def lifespan(app: FastAPI):
     index_file = os.getenv("STTCAST_FAISS_FILE", "sttcast.index")
     app.state.index_file = index_file
     app.state.index_lock = threading.Lock()
+    # True mientras el índice en memoria tenga cambios que no están en disco
+    app.state.index_dirty = False
 
     if os.path.exists(index_file):
         try:
@@ -148,9 +150,14 @@ async def lifespan(app: FastAPI):
         logging.warning(f"Error al cerrar DB: {e}")
 
     try:
-        if app.state.index is not None:
+        # Sin cambios pendientes no se toca el fichero: puede haberse sustituido
+        # por uno más reciente mientras el servicio estaba en marcha.
+        if app.state.index is not None and app.state.index_dirty:
             faiss.write_index(app.state.index, app.state.index_file)
+            app.state.index_dirty = False
             logging.info(f"Índice FAISS guardado en {app.state.index_file}")
+        else:
+            logging.info("Índice FAISS sin cambios pendientes; no se vuelve a guardar")
     except Exception as e:
         logging.warning(f"Error al guardar índice FAISS al finalizar: {e}")
     
@@ -250,6 +257,8 @@ async def addsegments(request: Request):
                 detail=f"Dimensión de vectores incorrecta: esperando {app.state.index.d}, recibido {vectors.shape[1]}"
             )
 
+        app.state.index_dirty = True
+
         # Si habías borrado episodio antes, quita IDs antiguos del índice
         if ids_np.size > 0:
             try:
@@ -260,6 +269,7 @@ async def addsegments(request: Request):
         # Añade nuevos vectores
         app.state.index.add_with_ids(vectors, np.array(ids, dtype=np.int64))
         faiss.write_index(app.state.index, index_file)
+        app.state.index_dirty = False
         logging.info(f"Índice FAISS actualizado y guardado en {index_file}")
 
     # 4) Guardar embeddings en DB (ESCRITURA: lock)

@@ -11,6 +11,14 @@ import sqlite3
 import os
 from datetime import datetime
 
+# Índice cubriente para las estadísticas por fechas. Sin él, SQLite recorre
+# speakerintervention entera, con textos y embeddings (varios GB de lectura).
+STATS_INDEX_NAME = "speakerintervention_stats_IDX"
+STATS_INDEX_SQL = (
+    f"CREATE INDEX IF NOT EXISTS {STATS_INDEX_NAME} "
+    "ON speakerintervention(episodeid, tagid, start, end);"
+)
+
 class SttcastDB:
     def __init__(self, db_path: str, create_if_not_exists=False, wal=True, timeout=60.0):
         logging.info(f"Inicializando SttcastDB con db_path='{db_path}', create_if_not_exists={create_if_not_exists}")
@@ -48,6 +56,7 @@ class SttcastDB:
         # (Si se acaba de crear, ya debería tener la vista)
         if self.exist_file:
             self.ensure_intview_exists()
+            self.ensure_stats_index_exists()
 
     def build_cache_speaker_episode_stats(self):
         """⚠️  DEPRECATED: Ya no se necesita.
@@ -117,6 +126,8 @@ class SttcastDB:
         );
         """)
         
+        temp_cursor.execute(STATS_INDEX_SQL)
+
         # Crear tabla de caché de estadísticas para optimizar consultas de stats
         temp_cursor.execute("""
         CREATE TABLE IF NOT EXISTS cache_stats (
@@ -185,6 +196,25 @@ class SttcastDB:
             logging.error(f"Error al verificar/crear la vista 'intview': {e}")
             raise
     
+    def ensure_stats_index_exists(self):
+        """Crea el índice de estadísticas en bases de datos existentes que no lo tienen.
+
+        Solo afecta al rendimiento: si no se puede crear (base de datos de solo
+        lectura o bloqueada), se avisa y se sigue sin él."""
+        try:
+            self.cursor.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?;",
+                (STATS_INDEX_NAME,))
+            if self.cursor.fetchone() is not None:
+                return
+            logging.info(f"Creando el índice '{STATS_INDEX_NAME}'...")
+            self.cursor.execute(STATS_INDEX_SQL)
+            self.conn.commit()
+            logging.info(f"Índice '{STATS_INDEX_NAME}' creado.")
+        except sqlite3.OperationalError as e:
+            self.conn.rollback()
+            logging.warning(f"No se ha podido crear el índice '{STATS_INDEX_NAME}': {e}")
+
     def ensure_cache_stats_exists(self):
         """Asegura que la tabla cache_stats existe, creándola si es necesario.
         Útil para BDs existentes sin la tabla."""

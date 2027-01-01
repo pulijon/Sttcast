@@ -865,7 +865,7 @@ async def relsearch(request: Request):
         logging.error(f"Error validando consulta: {e}")
         raise HTTPException(status_code=500, detail="Error interno del servidor")
     
-    model = 'gpt-5-mini'
+    model = 'gpt-6-luna'
     logging.info(f"Using model: {model} para query: {sanitized_query}")
 
     context = "\n\n".join(f"{emb.tag} en {emb.epname}, [{emb.epdate}], a partir de {emb.start}s:\n{emb.content}" for emb in req.embeddings)
